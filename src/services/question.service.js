@@ -27,7 +27,7 @@ const getQuestions = async (queryParams) => {
     // find + count chạy song song; không tải mảng likes/answers (có thể rất dài) vì danh sách chỉ cần số đếm
     const [questions, total] = await Promise.all([
       QuestionModel.find({ isDeleted: false })
-        .select('-likes -answers')
+        .select('-likes')
         .populate({
           path: 'author',
           select: '_id firstName lastName avatar'
@@ -39,10 +39,12 @@ const getQuestions = async (queryParams) => {
       QuestionModel.countDocuments({ isDeleted: false })
     ])
 
-    const formatted = questions.map(q => ({
+    // Số trả lời tính từ mảng answers thật (không tin hoàn toàn totalAnswers đã lưu, có thể lệch) rồi bỏ mảng khỏi payload
+    const formatted = questions.map(({ answers, ...q }) => ({
       ...q,
+      totalAnswers: Array.isArray(answers) ? answers.length : (q.totalAnswers || 0),
       authorId: q.author?._id?.toString(),
-      authorName: `${q.author?.firstName || ''} ${q.author?.lastName || ''}`.trim(),
+      authorName: `${q.author?.lastName || ''} ${q.author?.firstName || ''}`.trim(),
       authorAvatar: q.author?.avatar || null,
     }))
 
@@ -87,7 +89,7 @@ const getQuestionById = async (questionId) => {
     return {
       ...question,
       authorId: question.author?._id?.toString(),
-      authorName: `${question.author?.firstName || ''} ${question.author?.lastName || ''}`.trim(),
+      authorName: `${question.author?.lastName || ''} ${question.author?.firstName || ''}`.trim(),
       authorAvatar: question.author?.avatar || null,
     }
   } catch (error) {
@@ -158,6 +160,9 @@ const addAnswer = async (questionId, answerData) => {
     question.answers.push(newAnswer._id)
     question.totalAnswers = question.answers.length
     await question.save()
+
+    // Populate tác giả để FE hiện ngay tên + avatar người trả lời (không phải tải lại trang)
+    await newAnswer.populate({ path: 'author', select: '_id firstName lastName avatar' })
 
     return newAnswer
   } catch (error) {

@@ -8,6 +8,7 @@ import ApiError from '~/utils/ApiError.js'
 import UserModel from '~/models/User.model.js'
 import { userBadgeService } from './userBadge.service.js'
 import mongoose from 'mongoose'
+import { escapeRegex } from '~/utils/textSearch.js'
 
 const BLOG_POPULATION_FIELDS = [
   { path: 'authorId', select: '_id firstName lastName avatar _destroyed banned' },
@@ -149,7 +150,8 @@ const getBlogs = async (query, user) => {
 }
 
 const searchBlogs = async (query, user) => {
-  const { query: searchTerm, category, author, status, privacy, page = 1, limit = 10, sort, order } = query
+  const { query: rawSearchTerm, category, author, status, privacy, page = 1, limit = 10, sort, order } = query
+  const searchTerm = typeof rawSearchTerm === 'string' ? rawSearchTerm.trim() : rawSearchTerm
 
   const filter = {
     destroy: false,
@@ -158,8 +160,8 @@ const searchBlogs = async (query, user) => {
 
   if (searchTerm) {
     filter.$or = [
-      { title: { $regex: searchTerm, $options: 'i' } },
-      { tags: { $regex: searchTerm, $options: 'i' } }
+      { title: { $regex: escapeRegex(searchTerm), $options: 'i' } },
+      { tags: { $regex: escapeRegex(searchTerm), $options: 'i' } }
     ]
   }
   if (category) filter.categories = category
@@ -368,15 +370,19 @@ const deleteBlog = async (blogId, user) => {
   //   throw new ApiError(StatusCodes.FORBIDDEN, 'Bạn không có quyền thực hiện hành động này')
   // }
 
-  if (user.role === 'admin') {
-    blog.status = 'deleted'
-    await blog.save()
+  const authorObjectId = blog.authorId?._id ?? blog.authorId
+  const wasDeleted = blog.status === 'deleted'
 
-    return { message: 'Bài viết đã bị đánh dấu xóa bởi admin' }
-  } else {
-    blog.status = 'deleted'
-    await blog.save()
-    return { message: 'Bài viết đã bị xoá bởi người dùng' }
+  blog.status = 'deleted'
+  await blog.save()
+
+  // Xoá bài thì thu hồi điểm đã cộng khi bài được duyệt (chống đăng rồi xoá để cày điểm)
+  if (!wasDeleted) {
+    await userBadgeService.revokePointsForSource(authorObjectId, 'createBlog', 'blogId', blog._id)
+  }
+
+  return {
+    message: user.role === 'admin' ? 'Bài viết đã bị đánh dấu xóa bởi admin' : 'Bài viết đã bị xoá bởi người dùng'
   }
 }
 
@@ -462,8 +468,27 @@ const updateBlogStatus = async (blogId, newStatus, user) => {
   if (user.role !== 'admin') {
     throw new ApiError(StatusCodes.FORBIDDEN, 'Chỉ admin mới có quyền chỉnh sửa trạng thái')
   }
+  const previousStatus = blog.status
+  const authorObjectId = blog.authorId?._id ?? blog.authorId
   blog.status = newStatus
   await blog.save()
+
+  // Điểm "Đăng bài viết" chỉ được cộng khi bài được admin duyệt, và thu hồi nếu bài bị ẩn/xoá sau đó
+  if (authorObjectId && previousStatus !== newStatus) {
+    if (newStatus === 'approved') {
+      const alreadyAwarded = await userBadgeService.hasAwardedForSource(authorObjectId, 'createBlog', 'blogId', blog._id)
+      if (!alreadyAwarded) {
+        try {
+          await userBadgeService.handleUserAction(authorObjectId, 'createBlog', { blogId: blog._id })
+        } catch (error) {
+          console.error('Không cộng được điểm khi duyệt bài:', error)
+        }
+      }
+    } else if (previousStatus === 'approved') {
+      await userBadgeService.revokePointsForSource(authorObjectId, 'createBlog', 'blogId', blog._id)
+    }
+  }
+
   return blog
 }
 

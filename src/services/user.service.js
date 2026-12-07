@@ -427,7 +427,7 @@ const login = async (loginData) => {
       userId: user._id,
       role: user.role,
       email: user.email,
-      fullName: user.firstName + " " + user.lastName,
+      fullName: user.lastName + " " + user.firstName,
     };
     return { userData, accessToken: AccessToken, refreshToken: RefreshToken };
   } catch (error) {
@@ -779,6 +779,13 @@ const getUserProfile = async (userId) => {
     const startOfThisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
+    // Bài đã xoá (status 'deleted') không được tính vào danh sách và thống kê trang cá nhân
+    const ownBlogFilter = {
+      authorId: userId,
+      status: { $ne: "deleted" },
+      destroy: { $ne: true },
+    };
+
     const [
       totalCheckins,
       thisMonthCheckins,
@@ -800,13 +807,13 @@ const getUserProfile = async (userId) => {
         userId,
         createdAt: { $gte: startOfLastMonth, $lt: startOfThisMonth },
       }),
-      BlogModel.find({ authorId: userId }).sort({ createdAt: -1 }),
+      BlogModel.find(ownBlogFilter).sort({ createdAt: -1 }),
       BlogModel.countDocuments({
-        authorId: userId,
+        ...ownBlogFilter,
         createdAt: { $gte: startOfThisMonth },
       }),
       BlogModel.countDocuments({
-        authorId: userId,
+        ...ownBlogFilter,
         createdAt: { $gte: startOfLastMonth, $lt: startOfThisMonth },
       }),
       ReviewModel.find({ userId }),

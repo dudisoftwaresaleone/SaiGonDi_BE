@@ -97,6 +97,10 @@ const login = async (req, res, next) => {
       ).select("firstName lastName email avatar role loginCount");
     }
 
+    // Đặt refresh token vào cookie HttpOnly (giống luồng đăng nhập Google) để FE tự gia hạn phiên
+    // khi access token hết hạn, thay vì bị đẩy ra trang đăng nhập. FE vẫn có thể gửi refreshToken trong body.
+    res.cookie("refreshToken", refreshToken, getCookieOptions(30 * 24 * 60 * 60 * 1000));
+
     res.status(StatusCodes.OK).json({
       success: true,
       message: "Đăng nhập thành công",

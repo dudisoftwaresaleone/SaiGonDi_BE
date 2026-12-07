@@ -150,8 +150,8 @@ const createBlog = async (req, res, next) => {
       blogData.tags = Object.values(blogData.tags);
     }
 
+    // Không cộng điểm ở đây: bài mới ở trạng thái "chưa duyệt", điểm chỉ được cộng khi admin duyệt (blogService.updateBlogStatus)
     const newBlog = await blogService.createBlog(blogData, req.user.id);
-    await userBadgeService.handleUserAction(req.user.id, 'createBlog', { blogId: newBlog._id });
     res.status(201).json({
       success: true,
       data: newBlog

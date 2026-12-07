@@ -530,7 +530,7 @@ const getTopUsers = async () => {
       $project: {
         _id: 0,
         userId: '$author._id',
-        fullName: { $concat: ['$author.firstName', ' ', '$author.lastName'] },
+        fullName: { $concat: ['$author.lastName', ' ', '$author.firstName'] },
         firstName: '$author.firstName',
         lastName: '$author.lastName',
         avatar: '$author.avatar',

@@ -59,6 +59,20 @@ const getPlaceMessages = async () => {
   }
 }
 
+// Sắp xếp theo tiêu chí chính + tiêu chí phụ + _id: cùng điểm 4.5 thì xếp theo số đánh giá / lượt xem,
+// và thứ tự luôn ổn định giữa các trang (không bị trùng/sót địa điểm khi phân trang).
+const buildPlaceSort = (field, order) => {
+  const sort = { [field]: order }
+  if (field === 'avgRating') {
+    sort.totalRatings = -1
+    sort.viewCount = -1
+  } else {
+    sort.avgRating = -1
+  }
+  sort._id = 1
+  return sort
+}
+
 const getApprovedPlaces = async (queryParams) => {
   try {
     const sortByMapping = {
@@ -94,13 +108,8 @@ const getApprovedPlaces = async (queryParams) => {
     if (queryParams.minRating !== undefined) {
       const rating = parseInt(queryParams.minRating, 10)
       if (!isNaN(rating) && rating >= 1 && rating <= 5) {
-        if (rating === 5) {
-          matchConditions.avgRating = 5
-        } else {
-          const lower = rating
-          const upper = rating + 1
-          matchConditions.avgRating = { $gte: lower, $lt: upper }
-        }
+        // Bộ lọc FE ghi "Từ N sao" -> lấy các địa điểm có điểm >= N
+        matchConditions.avgRating = { $gte: rating }
       }
     }
 
@@ -147,7 +156,7 @@ const getApprovedPlaces = async (queryParams) => {
           path: 'ward',
           select: 'name'
         })
-        .sort({ [sortByMapping[sortBy] || 'avgRating']: sortOrder })
+        .sort(buildPlaceSort(sortByMapping[sortBy] || 'avgRating', sortOrder))
         .skip(startIndex)
         .limit(limit)
         .select('name slug address avgRating images services categories ward viewCount createdAt totalRatings'),
@@ -433,11 +442,11 @@ const addToFavorites = async (placeId, userId) => {
     if (!user) {
       throw new ApiError(StatusCodes.NOT_FOUND, 'User not found')
     }
-    if (user.favorites.includes(placeId)) {
-      throw new ApiError(StatusCodes.BAD_REQUEST, 'Place already in favorites')
+    // Đã yêu thích rồi thì coi như thành công (FE có thể gửi lặp khi trạng thái tim chưa đồng bộ)
+    if (!user.favorites.includes(placeId)) {
+      user.favorites.push(placeId)
+      await user.save()
     }
-    user.favorites.push(placeId)
-    await user.save()
     return user
   } catch (error) {
     throw error
@@ -464,11 +473,10 @@ const removeFromFavorites = async (placeId, userId) => {
     if (!user) {
       throw new ApiError(StatusCodes.NOT_FOUND, 'User not found')
     }
-    if (!user.favorites.includes(placeId)) {
-      throw new ApiError(StatusCodes.BAD_REQUEST, 'Place not in favorites')
+    if (user.favorites.includes(placeId)) {
+      user.favorites.pull(placeId)
+      await user.save()
     }
-    user.favorites.pull(placeId)
-    await user.save()
     return user
   } catch (error) {
     throw error
@@ -634,8 +642,11 @@ const getUserCheckins = async (userId) => {
 const searchPlaces = async (filterCriteria) => {
   try {
     const query = {}
-    if (filterCriteria.query) {
-      query.name = buildDiacriticRegex(filterCriteria.query.toString().trim())
+    if (filterCriteria.query !== undefined && filterCriteria.query !== null) {
+      const keyword = filterCriteria.query.toString().trim()
+      // Từ khoá chỉ có dấu cách = chưa nhập gì: không trả về "tất cả" như một lần tìm hợp lệ
+      if (!keyword) return []
+      query.name = buildDiacriticRegex(keyword)
     }
     if (filterCriteria.category) {
       const category = await CategoryModel.findOne({ $or: [{ slug: filterCriteria.category }, { _id: filterCriteria.category }] }).select('_id')

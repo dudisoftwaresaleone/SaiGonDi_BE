@@ -28,6 +28,68 @@ const handleUserAction = async (userId, actionType, sourceId) => {
 }
 
 /**
+ * Đã từng cộng điểm cho hành động này trên đối tượng này chưa (vd: createBlog của một blog).
+ * Dùng để không cộng điểm 2 lần khi admin duyệt đi duyệt lại.
+ */
+const hasAwardedForSource = async (userId, action, sourceKey, sourceId) => {
+  const ids = [sourceId, String(sourceId)]
+  const found = await PointHistory.exists({
+    userId,
+    action,
+    [`meta.sourceId.${sourceKey}`]: { $in: ids }
+  })
+  return !!found
+}
+
+/**
+ * Thu hồi điểm đã cộng cho một hành động trên một đối tượng cụ thể (vd: xoá bài viết -> trừ lại điểm 'createBlog').
+ * - Trừ điểm tổng của user và điểm tiến độ huy hiệu (huy hiệu đã earned thì giữ nguyên).
+ * - Xoá bản ghi lịch sử điểm tương ứng để "Lịch sử hoạt động" không còn dòng đó.
+ * Không ném lỗi ra ngoài: thu hồi điểm thất bại không được chặn việc xoá bài.
+ */
+const revokePointsForSource = async (userId, action, sourceKey, sourceId) => {
+  if (!userId || !sourceId) return 0
+  const session = await mongoose.startSession()
+  let revoked = 0
+  try {
+    await session.withTransaction(async () => {
+      revoked = 0
+      const ids = [sourceId, String(sourceId)]
+      const entries = await PointHistory.find({
+        userId,
+        action,
+        [`meta.sourceId.${sourceKey}`]: { $in: ids }
+      }).session(session)
+
+      for (const entry of entries) {
+        const pts = Number(entry.points) || 0
+        if (pts > 0) {
+          const user = await User.findById(userId).session(session)
+          if (user) {
+            user.points = Math.max(0, (user.points || 0) - pts)
+            await user.save({ session })
+          }
+          if (entry.badgeId) {
+            const userBadge = await UserBadge.findOne({ userId, badgeId: entry.badgeId }).session(session)
+            if (userBadge && userBadge.status !== 'earned') {
+              userBadge.currentPoints = Math.max(0, (userBadge.currentPoints || 0) - pts)
+              await userBadge.save({ session })
+            }
+          }
+          revoked += pts
+        }
+        await PointHistory.deleteOne({ _id: entry._id }).session(session)
+      }
+    })
+  } catch (error) {
+    console.error(`Error revoking points for user ${userId}, action ${action}:`, error)
+  } finally {
+    await session.endSession()
+  }
+  return revoked
+}
+
+/**
  * Mở khóa huy hiệu cấp bậc tiếp theo cho người dùng.
  * @param {string} userId - ID người dùng.
  * @param {number} currentRankOrder - Thứ hạng của huy hiệu vừa hoàn thành.
@@ -391,6 +453,8 @@ const checkAndAwardTopRank = async (userId, session) => {
 export const userBadgeService = {
   handleUserAction,
   addPointsToBadge,
+  hasAwardedForSource,
+  revokePointsForSource,
   getBadgesForUser,
   initializeFirstRankBadge,
   grantSpecialBadge,
